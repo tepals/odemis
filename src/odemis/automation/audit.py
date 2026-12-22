@@ -46,7 +46,8 @@ class AuditLog:
 
     def record(self, kind: str, name: str, inputs: Dict[str, Any], status: str,
                duration_s: float = 0.0, job_id: Optional[str] = None,
-               governor: Optional[Dict[str, Any]] = None, error: Optional[Dict[str, Any]] = None) -> None:
+               governor: Optional[Dict[str, Any]] = None, error: Optional[Dict[str, Any]] = None,
+               client: Optional[str] = None) -> None:
         """
         Append one record.
 
@@ -58,6 +59,7 @@ class AuditLog:
         :param job_id: The job concerned, if any.
         :param governor: The governor decision, if any.
         :param error: The error, if any.
+        :param client: Which interface made the call ("python", "mcp"...), if known.
         """
         entry = {
             "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -69,6 +71,7 @@ class AuditLog:
             "job_id": job_id,
             "governor": governor,
             "error": error,
+            "client": client,
         }
         line = json.dumps(entry, default=str)
         try:

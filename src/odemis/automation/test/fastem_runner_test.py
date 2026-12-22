@@ -19,10 +19,11 @@ PURPOSE. See the GNU General Public License for more details.
 You should have received a copy of the GNU General Public License along with
 Odemis. If not, see http://www.gnu.org/licenses/.
 
-Tests of the FAST-EM recipe, ROA file and recipe runner of the automation API.
+Tests of the FAST-EM recipe, ROA file, recipe runner and toolbox (the tools called from Python).
 The megafield acquisition and the calibrations need the ASM and XT simulators, so the runner tests replace
 fastem.acquire() and align() by functions returning futures, and use simulated components for the rest.
 """
+import json
 import logging
 import tempfile
 import time
@@ -32,10 +33,12 @@ from typing import Any, Dict, List, Tuple
 
 from odemis import model
 from odemis.acq.align.fastem import Calibrations
+from odemis.automation.audit import AuditLog
 from odemis.automation.envelope import AutomationError, ErrorCode
 from odemis.automation.fastem.recipe import load_recipe
 from odemis.automation.fastem.roa_file import load_roa_file
 from odemis.automation.fastem.runner import FastEMComponents, RecipeRunner
+from odemis.automation.fastem.toolbox import FastEMToolbox
 from odemis.automation.governor import GovernorHook
 from odemis.automation.jobs import Job, JobManager, JobState
 from odemis.driver import simsem, simulated
@@ -144,6 +147,12 @@ class SimulatedFastEMTestCase(unittest.TestCase):
         job = manager.start(Job("run_recipe", {}), runner.run)
         return manager, job
 
+    def _make_toolbox(self, audit_path: Path, client: str = "python") -> FastEMToolbox:
+        """Create a toolbox on the simulated components, with the fake acquire() and align()."""
+        audit = AuditLog(audit_path)
+        return FastEMToolbox(self.comps, JobManager(audit), GovernorHook(), audit, acquire_fn=self._fake_acquire,
+                             align_fn=self._fake_align, client=client)
+
 
 class TestRecipeRunner(SimulatedFastEMTestCase):
     """Order of the steps, cancellation and failure handling of the recipe runner."""
@@ -186,6 +195,38 @@ class TestRecipeRunner(SimulatedFastEMTestCase):
             manager.start(Job("run_recipe", {}), lambda j: None)
         self.assertEqual(cm.exception.code, ErrorCode.BUSY)
         manager.cancel(job.id, timeout=10)
+
+
+
+class TestFastEMToolbox(SimulatedFastEMTestCase):
+    """The tools called directly from Python."""
+
+    def setUp(self):
+        super().setUp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.audit_path = Path(tmp.name) / "audit.jsonl"
+        self.toolbox = self._make_toolbox(self.audit_path)
+
+    def _audit(self) -> List[Dict[str, Any]]:
+        return [json.loads(line) for line in self.audit_path.read_text().splitlines()]
+
+    def test_run_recipe_from_python(self):
+        recipe_id = self.toolbox.load_recipe(str(RECIPE_PATH)).result["recipe_id"]
+        job_id = self.toolbox.run_recipe(recipe_id).job_id
+        env = self.toolbox.wait_job(job_id, timeout_s=10)
+
+        self.assertEqual(env.status, "succeeded")
+        self.assertEqual(env.product, "fastem")
+        tools = [(r["name"], r["client"]) for r in self._audit() if r["kind"] == "tool"]
+        self.assertEqual(tools, [("load_recipe", "python"), ("run_recipe", "python"), ("wait_job", "python")])
+
+    def test_error_raises_and_is_audited(self):
+        with self.assertRaises(AutomationError) as cm:
+            self.toolbox.run_recipe("r-unknown")
+
+        self.assertEqual(cm.exception.field, "recipe_id")
+        self.assertEqual(self._audit()[-1]["status"], "failed")
 
 
 if __name__ == "__main__":

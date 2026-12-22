@@ -28,15 +28,11 @@ import unittest
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-from odemis.automation.audit import AuditLog
-from odemis.automation.fastem.capabilities import FastEMCapabilities
-from odemis.automation.governor import GovernorHook
-from odemis.automation.jobs import JobManager
 from odemis.automation.test.fastem_runner_test import RECIPE_PATH, SimulatedFastEMTestCase
 
 try:
     from mcp import Client
-    from odemis.automation.api.server import AutomationServer, build_mcp_server
+    from odemis.automation.api.server import build_mcp_server
 except ImportError:
     Client = None
 
@@ -53,11 +49,8 @@ class TestMCPServer(SimulatedFastEMTestCase):
     def _call_tools(self, *calls: Tuple[str, Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Connect a client to a new server, run the tool calls in order and return their envelopes."""
         with tempfile.TemporaryDirectory() as d:
-            audit = AuditLog(Path(d) / "audit.jsonl")
-            jobs = JobManager(audit)
-            caps = FastEMCapabilities(self.comps, jobs, GovernorHook(), audit, acquire_fn=self._fake_acquire,
-                                      align_fn=self._fake_align)
-            mcp_server = build_mcp_server(AutomationServer("fastem", caps, jobs, audit))
+            toolbox = self._make_toolbox(Path(d) / "audit.jsonl", client="mcp")
+            mcp_server = build_mcp_server(toolbox)
 
             async def run() -> List[Dict[str, Any]]:
                 envs = []
@@ -70,21 +63,24 @@ class TestMCPServer(SimulatedFastEMTestCase):
                 return envs
 
             envs = asyncio.run(run())
-            if jobs.active:
-                jobs.cancel(jobs.active.id, timeout=10)
+            if toolbox.jobs.active:
+                toolbox.jobs.cancel(toolbox.jobs.active.id, timeout=10)
             self.audit_lines = (Path(d) / "audit.jsonl").read_text().splitlines()
         return envs
 
     def test_tools_and_recipe(self):
         load, = self._call_tools(("load_recipe", {"path": str(RECIPE_PATH)}))
 
-        self.assertEqual({t.name for t in self.tools.tools},
-                         {"get_system_state", "load_recipe", "run_recipe", "get_job", "cancel_job", "stop_all"})
-        self.assertEqual(self.tools.tools[0].meta["product"], "fastem")
+        tools = {t.name: t for t in self.tools.tools}
+        self.assertEqual(set(tools), {"get_system_state", "load_recipe", "run_recipe", "stop_all", "get_job",
+                                      "wait_job", "cancel_job"})
+        self.assertEqual(tools["load_recipe"].meta["product"], "fastem")
+        self.assertIn("YAML", tools["load_recipe"].input_schema["properties"]["path"]["description"])
         self.assertEqual(load["status"], "succeeded")
         self.assertEqual(load["api_version"], "0.1.0")
         self.assertEqual(load["result"]["roa_count"], 3)
         self.assertEqual(len(self.audit_lines), 1)
+        self.assertIn('"client": "mcp"', self.audit_lines[0])
 
     def test_invalid_input_and_unknown_job(self):
         load, job = self._call_tools(("load_recipe", {"path": "/no/such/recipe.yaml"}),

@@ -8,15 +8,55 @@ autostigmation next to every Nth ROA, before acquiring it.
 
 The code is in ``src/odemis/automation/``:
 
+- ``toolbox``: the ``Toolbox`` base class and the ``@tool`` decorator. The tools are plain Python methods;
+  this is the primary interface.
 - ``envelope``, ``governor``, ``audit``, ``jobs``: product independent engine (result envelope and errors,
   governor stub, audit log, long-running jobs).
-- ``fastem/``: the FAST-EM capabilities (recipe, ROA file, recipe runner).
-- ``api/``: the MCP server only. It exposes the capabilities as MCP tools, and is the only part which
+- ``fastem/``: the FAST-EM toolbox (``FastEMToolbox``), recipe, ROA file and recipe runner.
+- ``api/``: the MCP server only. It generates one MCP tool per toolbox tool, and is the only part which
   depends on the ``mcp`` package.
 
+A tool is written once, as a method of the toolbox::
 
-Running it
-==========
+    @tool(read_only=True)
+    def load_recipe(self, path: str) -> ResultEnvelope:
+        """
+        Load and validate a FAST-EM ROA acquisition recipe...
+
+        :param path: The recipe file (YAML), on the Odemis host.
+        ...
+        """
+
+Its name, description, parameters (with their types, defaults and the ``:param:`` descriptions) and the
+read-only hint are taken from the method. The MCP server reads them from ``Toolbox.tool_specs()``. Every
+call, from Python or MCP, goes through ``Toolbox._run_tool()``: it completes the envelope, turns unexpected
+exceptions into ``HARDWARE_FAULT``, and writes the call to the audit log, with the client (``python`` or
+``mcp``). To add a tool, add a decorated method; nothing changes in the MCP server.
+
+
+Calling the tools from Python
+=============================
+
+Start the Odemis back-end, then, in any Python process which can reach it::
+
+    from odemis.automation.fastem import connect
+
+    tb = connect()
+    print(tb.get_system_state().result)
+    recipe_id = tb.load_recipe("src/odemis/automation/fastem/examples/recipe-roa-autostig.yaml").result["recipe_id"]
+    job_id = tb.run_recipe(recipe_id).job_id
+    env = tb.wait_job(job_id, timeout_s=300)  # returns when the job ends, or after the timeout
+    print(env.status, env.result["progress"])
+
+A tool returns a ``ResultEnvelope`` and raises ``AutomationError`` (with ``code`` and ``field``) when it
+fails or is refused. It does not need the ``mcp`` package.
+
+The jobs run in the process which called ``run_recipe``. The busy check is per process: do not run jobs from
+a Python process and the MCP server at the same time.
+
+
+Running the MCP server
+======================
 
 The server needs the ``mcp`` Python package (version 2.x, MCP protocol 2026-07-28). It is not packaged for
 Debian yet, so install it in a virtual environment which also sees the system packages (Odemis, numpy…)::
@@ -47,7 +87,7 @@ The demo client runs a recipe, prints the progress every few seconds, and cancel
 Tools
 =====
 
-Every tool returns the result envelope of the spec (``api_version``, ``product``, ``status``, ``result``,
+Over MCP, every tool returns the result envelope of the spec (``api_version``, ``product``, ``status``, ``result``,
 ``success``, ``defaults_applied``, ``governor``, ``duration_s``, ``warnings``, ``job_id``), and ``error``
 (``code``, ``message``, ``field``) when it fails. The error codes are the ones of the spec.
 
@@ -62,6 +102,8 @@ Every tool returns the result envelope of the spec (``api_version``, ``product``
 ``get_job(job_id)``
     State, progress (ROAs and fields done), steps and, once ended, the result per ROA (dataset path,
     fields acquired).
+``wait_job(job_id, timeout_s=60)``
+    Like ``get_job``, but waits for the job to end first, at most ``timeout_s`` (up to 300 s).
 ``cancel_job(job_id)``
     Cancels the job (the current Odemis future) and waits for it to end.
 ``stop_all``
@@ -120,4 +162,5 @@ Differences from the spec
   check or resume from a missing field.
 * The field progress during an ROA is estimated from the acquisition time, as ``AcquisitionTask`` does not
   report progress per field.
+* There is one job manager per process: the busy check does not span a Python client and the MCP server.
 * Jobs are kept in memory only: they are lost when the server stops. Stopping the server cancels the job.
