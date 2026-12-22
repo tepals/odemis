@@ -30,7 +30,7 @@ from scipy.ndimage import binary_fill_holes
 from shapely.geometry import Polygon, box
 
 from odemis import model
-from odemis.acq import fastem_conf
+from odemis.acq import fastem, fastem_conf
 from odemis.gui.comp.overlay.base import Vec
 from odemis.gui.comp.overlay.ellipse import EllipseOverlay
 from odemis.gui.comp.overlay.polygon import PolygonOverlay
@@ -238,51 +238,13 @@ class FastEMROA(FastEMROABase):
         """
         if self.polygon_shape is None:
             return
-        # Bounding box of the polygon and its exterior points
-        xmin, ymin, xmax, ymax = self.polygon_shape.bounds
-        points = numpy.array(self.polygon_shape.exterior.coords)
 
         # Define grid cell size based on multibeam resolution and pixel size
         px_size = self._multibeam.pixelSize.value
         field_res = self._multibeam.resolution.value
         field_size = (field_res[0] * px_size[0], field_res[1] * px_size[1])
 
-        # Calculate grid dimensions considering overlap
-        r_grid_width = field_size[1] * (1 - self.overlap)
-        c_grid_width = field_size[0] * (1 - self.overlap)
-        grid_width = int(numpy.ceil((xmax - xmin) / c_grid_width))
-        grid_height = int(numpy.ceil((ymax - ymin) / r_grid_width))
-        megafield_grid = numpy.zeros((grid_height, grid_width), dtype=bool)  # row, col
-
-        # Vectorized conversion of points to grid coordinates
-        rows = numpy.floor((ymax - points[:, 1]) / r_grid_width).astype(int)
-        cols = numpy.floor((points[:, 0] - xmin) / c_grid_width).astype(int)
-
-        # Create array of (row, col) vertices
-        polygon_vertices = numpy.stack((rows, cols), axis=1)
-
-        intersected_fields = get_polygon_grid_cells(polygon_vertices, include_neighbours=True)
-
-        for row, col in intersected_fields:
-            if 0 <= row < grid_height and 0 <= col < grid_width:
-                # Define the bounds of the current field
-                field = box(
-                    xmin + col * c_grid_width,
-                    ymax - (row + 1) * r_grid_width,
-                    xmin + (col + 1) * c_grid_width,
-                    ymax - row * r_grid_width
-                )
-                # Check if the field intersects with the polygon shape
-                if self.polygon_shape.intersects(field):
-                    megafield_grid[row, col] = True
-
-        # Fill holes in the grid to get a contiguous fields
-        indices_array = binary_fill_holes(megafield_grid)
-        rows, cols = numpy.nonzero(indices_array)
-        indices_list = list(zip(cols.tolist(), rows.tolist()))
-
-        # Assign the calculated field indices
-        self.field_indices = indices_list
+        self.field_indices = fastem.calculate_field_indices(self.polygon_shape, field_size, self.overlap)
 
     def calculate_grid_rects(self):
         """

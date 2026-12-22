@@ -26,11 +26,12 @@ import math
 import os
 import threading
 import time
-from typing import Optional
+from typing import List, Optional, Sequence, Tuple
 from concurrent.futures import CancelledError
 
 import numpy
-from shapely.geometry import Polygon
+from scipy.ndimage import binary_fill_holes
+from shapely.geometry import Polygon, box
 
 try:
     from fastem_calibrations import util as fastem_util
@@ -48,6 +49,7 @@ from odemis.acq.stitching import REGISTER_IDENTITY, FocusingMethod, WEAVER_COLLA
 from odemis.acq.stream import SEMStream
 from odemis.util import transform
 from odemis.util.driver import guessActuatorMoveDuration
+from odemis.util.raster import get_polygon_grid_cells
 from odemis.util.registration import estimate_grid_orientation_from_img
 from odemis.util.transform import SimilarityTransform, to_physical_space
 
@@ -157,6 +159,104 @@ def estimate_acquisition_time(roa, pre_calibrations=None, acq_dwell_time: Option
         tot_time += estimate_calibration_time(pre_calibrations)
 
     return tot_time
+
+
+def calculate_field_indices(polygon: Polygon, field_size: Tuple[float, float],
+                            overlap: float) -> List[Tuple[int, int]]:
+    """
+    Calculate the field indices required to cover a polygon, considering the overlap between fields.
+
+    :param polygon: The shape to cover, in the sample carrier coordinate system (role='stage'), in m.
+    :param field_size: The size (x, y) of a single field image in m.
+    :param overlap: The overlap between neighbouring fields, as a ratio (0 <= overlap < 1).
+    :returns: The (column, row) index of each field to acquire. Row 0 is the top row, column 0 the left column.
+    """
+    # Bounding box of the polygon and its exterior points
+    xmin, ymin, xmax, ymax = polygon.bounds
+    points = numpy.array(polygon.exterior.coords)
+
+    # Calculate grid dimensions considering overlap
+    r_grid_width = field_size[1] * (1 - overlap)
+    c_grid_width = field_size[0] * (1 - overlap)
+    grid_width = int(numpy.ceil((xmax - xmin) / c_grid_width))
+    grid_height = int(numpy.ceil((ymax - ymin) / r_grid_width))
+    megafield_grid = numpy.zeros((grid_height, grid_width), dtype=bool)  # row, col
+
+    # Vectorized conversion of points to grid coordinates
+    rows = numpy.floor((ymax - points[:, 1]) / r_grid_width).astype(int)
+    cols = numpy.floor((points[:, 0] - xmin) / c_grid_width).astype(int)
+
+    # Create array of (row, col) vertices
+    polygon_vertices = numpy.stack((rows, cols), axis=1)
+
+    intersected_fields = get_polygon_grid_cells(polygon_vertices, include_neighbours=True)
+
+    for row, col in intersected_fields:
+        if 0 <= row < grid_height and 0 <= col < grid_width:
+            # Define the bounds of the current field
+            field = box(
+                xmin + col * c_grid_width,
+                ymax - (row + 1) * r_grid_width,
+                xmin + (col + 1) * c_grid_width,
+                ymax - row * r_grid_width
+            )
+            # Check if the field intersects with the polygon shape
+            if polygon.intersects(field):
+                megafield_grid[row, col] = True
+
+    # Fill holes in the grid to get a contiguous fields
+    indices_array = binary_fill_holes(megafield_grid)
+    rows, cols = numpy.nonzero(indices_array)
+    return list(zip(cols.tolist(), rows.tolist()))
+
+
+def get_pos_first_tile(points: Sequence[Tuple[float, float]], scan_stage: model.Actuator,
+                       field_size: Tuple[float, float]) -> Tuple[float, float]:
+    """
+    Get the scan-stage position of the centre of the first (top-left) tile of an ROA.
+
+    :param points: The points (x, y) of the ROA shape, in the sample carrier coordinate system (role='stage'), in m.
+    :param scan_stage: The stage in the corrected scan coordinate system (role='scan-stage').
+    :param field_size: The size (x, y) of a single field image in m.
+    :returns: The (x, y) scan-stage position of the centre of the top-left tile, in m.
+    """
+    # Get the coordinate of the top left corner of the ROA, this corresponds to the (xmin, ymax) coordinate in the
+    # role='stage' coordinate system.
+    xmin_roa, _, _, ymax_roa = util.get_polygon_bbox(points)
+
+    # Transform from stage to scan-stage coordinate system
+    rot_cor = scan_stage.getMetadata()[model.MD_ROTATION_COR]
+    t = transform.RigidTransform(rotation=-rot_cor)
+    coords = t.apply([xmin_roa, ymax_roa])
+
+    # The position of the stage when acquiring the top/left tile needs to be matching the center of that tile.
+    # The stage coordinate system is pointing to the right in the x direction, and upwards in the y direction,
+    # therefore add half a field in the x-direction and subtract half a field in the y-direction.
+    return coords[0] + field_size[0] / 2, coords[1] - field_size[1] / 2
+
+
+def get_calibration_position(roa, multibeam: model.Emitter,
+                             scan_stage: model.Actuator) -> Tuple[float, float]:
+    """
+    Get the scan-stage position where calibrations for an ROA should run: one full field to the left of the
+    left-most field of the top row, outside the ROA, to limit beam damage. It is the same position as the first
+    attempt of the pre-calibrations in AcquisitionTask.
+
+    :param roa: (FastEMROA) The region of acquisition. Must have .shape.points and .field_indices.
+    :param multibeam: The multibeam scanner (role='multibeam').
+    :param scan_stage: The stage in the corrected scan coordinate system (role='scan-stage').
+    :returns: The (x, y) scan-stage position in m.
+    """
+    px_size = multibeam.pixelSize.value
+    field_res = multibeam.resolution.value
+    field_size = (field_res[0] * px_size[0], field_res[1] * px_size[1])
+    pos_first_tile = get_pos_first_tile(roa.shape.points.value, scan_stage, field_size)
+
+    fi = numpy.array(roa.field_indices)
+    # col, row => row 0 is the top of the ROA and the lowest column value is the most left field
+    min_col = int(numpy.min(fi[fi[:, 1] == 0], axis=0)[0])
+    # No overlap: the calibration field must lie fully outside the ROA
+    return pos_first_tile[0] + (min_col - 1) * field_size[0], pos_first_tile[1]
 
 
 def acquire(roa, path, username, scanner, multibeam, descanner, detector, stage, scan_stage, ccd, beamshift, lens,
@@ -623,24 +723,9 @@ class AcquisitionTask(object):
         """
         px_size = self._multibeam.pixelSize.value
         field_res = self._multibeam.resolution.value
-
-        # Get the coordinate of the top left corner of the ROA, this corresponds to the (xmin, ymax) coordinate in the
-        # role='stage' coordinate system.
+        field_size = (field_res[0] * px_size[0], field_res[1] * px_size[1])
         points = self._roa.shape.points.value.copy()
-        xmin_roa, _, _, ymax_roa = util.get_polygon_bbox(points)
-
-        # Transform from stage to scan-stage coordinate system
-        rot_cor = self._stage_scan.getMetadata()[model.MD_ROTATION_COR]
-        t = transform.RigidTransform(rotation=-rot_cor)
-        coords = t.apply([xmin_roa, ymax_roa])
-
-        # The position of the stage when acquiring the top/left tile needs to be matching the center of that tile.
-        # The stage coordinate system is pointing to the right in the x direction, and upwards in the y direction,
-        # therefore add half a field in the x-direction and subtract half a field in the y-direction.
-        pos_first_tile = (coords[0] + field_res[0] / 2 * px_size[0],
-                          coords[1] - field_res[1] / 2 * px_size[1])
-
-        return pos_first_tile
+        return get_pos_first_tile(points, self._stage_scan, field_size)
 
     def get_abs_stage_movement(self):
         """

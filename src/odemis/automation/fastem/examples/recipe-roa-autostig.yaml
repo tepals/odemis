@@ -1,0 +1,11 @@
+# FAST-EM ROA acquisition recipe (automation API proof of concept).
+# Acquires every ROA of a project saved by the FAST-EM GUI, and runs autostigmation
+# next to ROAs 0, 2, 4... before acquiring them.
+recipe_version: 1
+name: roa-acquisition-autostig
+roa_file: example-roas.json                          # relative paths resolve against this file's folder
+sample_carrier: "9 rectangle sample carrier"            # optional if the ROA file holds one sample carrier
+project: Project-1
+autostig_every: 2           # run autostigmation before ROA i when i % autostig_every == 0; 0 = never
+username: automation        # first folder of the megafield path on the external storage
+stop_on_roa_failure: false  # false: record the failed ROA and continue with the next one

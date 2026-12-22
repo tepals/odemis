@@ -199,6 +199,21 @@ class TestFASTEMOverviewAcquisition(unittest.TestCase):
             return
 
 
+class TestCalculateFieldIndices(unittest.TestCase):
+    """Test the field grid computation, which needs no hardware."""
+
+    def test_rectangle_with_overlap(self):
+        """A rectangle of 2.5 x 1.5 effective fields is covered by 3 columns and 2 rows, in row order."""
+        field_size = (10e-6, 8e-6)
+        overlap = 0.1
+        width, height = 2.5 * 9e-6, 1.5 * 7.2e-6  # effective field size is (1 - overlap) * field_size
+        polygon = Polygon([(0, 0), (width, 0), (width, height), (0, height)])
+
+        indices = fastem.calculate_field_indices(polygon, field_size, overlap)
+
+        self.assertListEqual(indices, [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)])
+
+
 class TestFastEMROA(unittest.TestCase):
     """Test region of acquisition (ROA) class methods."""
 
@@ -1041,6 +1056,27 @@ class TestFastEMAcquisitionTask(unittest.TestCase):
         numpy.testing.assert_allclose(actual_position, expected_position)
         # Verify that the position where the pre-calibration is performed, does not lie inside the ROA coordinates.
         self.assertFalse(is_point_in_rect(actual_position, coordinates))
+
+    def test_get_calibration_position(self):
+        """
+        The calibration position is one full field left of the top-left field, as for the first
+        pre-calibration attempt, and lies outside the ROA.
+        """
+        res_x, res_y = self.multibeam.resolution.value
+        px_size_x, px_size_y = self.multibeam.pixelSize.value
+        field_size_x, field_size_y = res_x * px_size_x, res_y * px_size_y
+        coordinates = (0, 0, 3 * field_size_x, 4 * field_size_y)
+        points = [(0, 0), (coordinates[2], 0), (coordinates[2], coordinates[3]), (0, coordinates[3])]
+        roa = FastEMROA(shape=MockEditableShape(), main_data=self.main_data, overlap=0.06)
+        roa.shape._points = points
+        roa.shape.points.value = points
+        time.sleep(1)  # Give some time for the calculation of field_indices
+
+        pos = fastem.get_calibration_position(roa, self.multibeam, self.scan_stage)
+
+        # With no rotation correction: half a field left of the ROA, at the height of the top row centre
+        numpy.testing.assert_allclose(pos, (-field_size_x / 2, coordinates[3] - field_size_y / 2))
+        self.assertFalse(is_point_in_rect(pos, coordinates))
 
     def test_pre_calibrate(self):
         """

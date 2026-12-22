@@ -27,6 +27,7 @@ This document covers the main aspects of development with Odemis.
     utils
     data-framework-setup-guide
     microscope
+    automation-api-poc
     documentation
 ..    testing
 ..    (documentation should come here)

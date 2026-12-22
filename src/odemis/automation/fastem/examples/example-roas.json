@@ -1,0 +1,159 @@
+{
+    "9 rectangle sample carrier": {
+        "projects": {
+            "Project-1": {
+                "settings": {
+                    "Dwell time (multi-beam)": 1e-06,
+                    "Dwell time (single-beam)": 1e-06,
+                    "HFW": "5 \u00b5m",
+                    "Resolution": "512 x 442px",
+                    "Immersion mode": true,
+                    "Pixel size": "9.766 nm"
+                },
+                "ribbons": [],
+                "sections": [],
+                "roas": [
+                    {
+                        "index": 0,
+                        "data": {
+                            "Name": "ROA",
+                            "Slice Index": 0,
+                            "Position.X [m]": -0.000658056,
+                            "Position.Y [m]": 0.000284867,
+                            "Size.X": "256 \u00b5m",
+                            "Size.Y": "246 \u00b5m",
+                            "Rotation [\u00b0]": 0,
+                            "Parent": "None",
+                            "Show Fields": "",
+                            "Scintillator": 5
+                        },
+                        "roa": {
+                            "name": "ROA",
+                            "slice_index": 0,
+                            "overlap": 0.06,
+                            "shape": {
+                                "name": "ROA_0",
+                                "colour": "#0000ff",
+                                "selected": false,
+                                "cnvs_view_name": "5",
+                                "type": "RectangleOverlay",
+                                "state": {
+                                    "p_point1": [
+                                        -0.0007861842998644154,
+                                        0.0004080196999296333
+                                    ],
+                                    "p_point2": [
+                                        -0.0005299280249086091,
+                                        0.0004080196999296333
+                                    ],
+                                    "p_point3": [
+                                        -0.0005299280249086091,
+                                        0.00016171512497211075
+                                    ],
+                                    "p_point4": [
+                                        -0.0007861842998644154,
+                                        0.00016171512497211075
+                                    ]
+                                }
+                            }
+                        },
+                        "parent_name": "None"
+                    },
+                    {
+                        "index": 1,
+                        "data": {
+                            "Name": "ROA",
+                            "Slice Index": 1,
+                            "Position.X [m]": -1.9903e-05,
+                            "Position.Y [m]": 0.000240085,
+                            "Size.X": "418 \u00b5m",
+                            "Size.Y": "331 \u00b5m",
+                            "Rotation [\u00b0]": 0,
+                            "Parent": "None",
+                            "Show Fields": "",
+                            "Scintillator": 5
+                        },
+                        "roa": {
+                            "name": "ROA",
+                            "slice_index": 1,
+                            "overlap": 0.06,
+                            "shape": {
+                                "name": "ROA_1",
+                                "colour": "#0000ff",
+                                "selected": false,
+                                "cnvs_view_name": "5",
+                                "type": "RectangleOverlay",
+                                "state": {
+                                    "p_point1": [
+                                        -0.000228889099960526,
+                                        0.0004055317749300624
+                                    ],
+                                    "p_point2": [
+                                        0.00018908229996739104,
+                                        0.0004055317749300624
+                                    ],
+                                    "p_point3": [
+                                        0.00018908229996739104,
+                                        7.463774998712805e-05
+                                    ],
+                                    "p_point4": [
+                                        -0.000228889099960526,
+                                        7.463774998712805e-05
+                                    ]
+                                }
+                            }
+                        },
+                        "parent_name": "None"
+                    },
+                    {
+                        "index": 2,
+                        "data": {
+                            "Name": "ROA",
+                            "Slice Index": 2,
+                            "Position.X [m]": 0.000409264,
+                            "Position.Y [m]": 0.000249414,
+                            "Size.X": "309 \u00b5m",
+                            "Size.Y": "215 \u00b5m",
+                            "Rotation [\u00b0]": 0,
+                            "Parent": "None",
+                            "Show Fields": "",
+                            "Scintillator": 5
+                        },
+                        "roa": {
+                            "name": "ROA",
+                            "slice_index": 2,
+                            "overlap": 0.06,
+                            "shape": {
+                                "name": "ROA_2",
+                                "colour": "#0000ff",
+                                "selected": true,
+                                "cnvs_view_name": "5",
+                                "type": "RectangleOverlay",
+                                "state": {
+                                    "p_point1": [
+                                        0.0002550123124560208,
+                                        0.00035701723743842916
+                                    ],
+                                    "p_point2": [
+                                        0.0005635150124028167,
+                                        0.00035701723743842916
+                                    ],
+                                    "p_point3": [
+                                        0.0005635150124028167,
+                                        0.0001418117249755433
+                                    ],
+                                    "p_point4": [
+                                        0.0002550123124560208,
+                                        0.0001418117249755433
+                                    ]
+                                }
+                            }
+                        },
+                        "parent_name": "None"
+                    }
+                ],
+                "toas": []
+            }
+        }
+    }
+}
